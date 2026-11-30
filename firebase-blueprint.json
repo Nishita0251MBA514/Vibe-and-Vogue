@@ -1,0 +1,375 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authorized Firebase user profile and login summary.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "emailVerified": {
+          "type": "boolean"
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "role": {
+          "type": "string",
+          "enum": ["Designer", "Admin"]
+        },
+        "loginCount": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "lastLoginAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "name",
+        "email",
+        "emailVerified",
+        "role",
+        "loginCount",
+        "createdAt",
+        "lastLoginAt"
+      ]
+    },
+    "LoginEvent": {
+      "title": "LoginEvent",
+      "description": "Immutable audit record of an authorized user login session.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "emailVerified": {
+          "type": "boolean"
+        },
+        "providerId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "role": {
+          "type": "string",
+          "enum": ["Designer", "Admin"]
+        },
+        "loggedInAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "uid",
+        "name",
+        "email",
+        "emailVerified",
+        "providerId",
+        "role",
+        "loggedInAt"
+      ]
+    },
+    "AssessmentRecord": {
+      "title": "AssessmentRecord",
+      "description": "Designer exhibition ROI assessment and booking commitment record.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "designerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "brandName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "city": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "Bridal lehenga",
+            "Festive wear",
+            "Fine jewelry",
+            "Menswear",
+            "Accessories",
+            "Other"
+          ]
+        },
+        "preferredMonth": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 32
+        },
+        "preferredStallSize": {
+          "type": "string",
+          "enum": ["Small", "Medium", "Large"]
+        },
+        "needs": {
+          "type": "array"
+        },
+        "avgSellingPrice": {
+          "type": "number"
+        },
+        "expectedPiecesSold": {
+          "type": "number"
+        },
+        "monthlyAdSpend": {
+          "type": "number"
+        },
+        "onlineCustomersPerMonth": {
+          "type": "number"
+        },
+        "expectedWalkInLeads": {
+          "type": "number"
+        },
+        "expectedConversionRate": {
+          "type": "number"
+        },
+        "grossMarginPct": {
+          "type": "number"
+        },
+        "stallFee": {
+          "type": "number"
+        },
+        "projectedRevenue": {
+          "type": "number"
+        },
+        "grossProfit": {
+          "type": "number"
+        },
+        "netProfit": {
+          "type": "number"
+        },
+        "roiPct": {
+          "type": "number"
+        },
+        "breakEvenPieces": {
+          "type": "number"
+        },
+        "readinessScore": {
+          "type": "number"
+        },
+        "recommendation": {
+          "type": "string",
+          "enum": ["Book Now", "Consider with Adjustments", "Not Yet"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Assessed", "Interested", "Committed", "Paid"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerUid",
+        "designerName",
+        "email",
+        "brandName",
+        "city",
+        "category",
+        "preferredMonth",
+        "preferredStallSize",
+        "needs",
+        "avgSellingPrice",
+        "expectedPiecesSold",
+        "monthlyAdSpend",
+        "onlineCustomersPerMonth",
+        "expectedWalkInLeads",
+        "expectedConversionRate",
+        "grossMarginPct",
+        "stallFee",
+        "projectedRevenue",
+        "grossProfit",
+        "netProfit",
+        "roiPct",
+        "breakEvenPieces",
+        "readinessScore",
+        "recommendation",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ActivityLog": {
+      "title": "ActivityLog",
+      "description": "Immutable chronological audit log of user and admin actions.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "signup",
+            "login",
+            "logout",
+            "assessment",
+            "status_change",
+            "export",
+            "fee_update",
+            "reset"
+          ]
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "uid", "email", "type", "message", "createdAt"]
+    },
+    "VentureSetting": {
+      "title": "VentureSetting",
+      "description": "Global venture configuration managed by the founder Admin.",
+      "type": "object",
+      "properties": {
+        "stallFee": {
+          "type": "number"
+        },
+        "updatedByEmail": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["stallFee", "updatedByEmail", "updatedAt"]
+    },
+    "AdminGrant": {
+      "title": "AdminGrant",
+      "description": "Authoritative admin membership marker keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "grantedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "grantedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Authorized user profiles keyed by Firebase Auth UID."
+    },
+    "/loginEvents/{eventId}": {
+      "schema": { "$ref": "#/entities/LoginEvent" },
+      "description": "Immutable login audit trail of authorized Firebase users."
+    },
+    "/assessments/{assessmentId}": {
+      "schema": { "$ref": "#/entities/AssessmentRecord" },
+      "description": "Designer stall ROI assessments and reservation commitments."
+    },
+    "/activityLogs/{logId}": {
+      "schema": { "$ref": "#/entities/ActivityLog" },
+      "description": "Immutable timestamped application activity log."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/VentureSetting" },
+      "description": "Admin-managed stall configuration (e.g., stallConfig)."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminGrant" },
+      "description": "Authoritative admin UID registry."
+    }
+  }
+}

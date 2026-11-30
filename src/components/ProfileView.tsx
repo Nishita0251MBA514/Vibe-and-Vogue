@@ -72,9 +72,14 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         </div>
 
         <div className="p-4 rounded-xl bg-[#FAF7F2] border border-[#E2D9CE]">
-          <dt className="text-xs text-[#6B5D62]">Account Created</dt>
-          <dd className="mt-1 text-sm font-mono text-[#1F171A]">
-            {formatDateTime(user.createdAt)}
+          <dt className="text-xs text-[#6B5D62]">Authentication Source</dt>
+          <dd className="mt-1 text-sm font-medium text-[#1F171A]">
+            {user.authMode === 'firebase'
+              ? `Firebase Google Auth (${user.emailVerified ? 'Verified' : 'Unverified'})`
+              : 'Local Studio Session'}
+          </dd>
+          <dd className="mt-0.5 text-[11px] font-mono text-[#6B5D62]">
+            Created {formatDateTime(user.createdAt)}
           </dd>
         </div>
       </dl>

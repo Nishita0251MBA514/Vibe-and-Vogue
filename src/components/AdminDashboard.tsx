@@ -10,25 +10,42 @@ import {
 import {
   CheckCircle2,
   Clock,
+  ExternalLink,
   FileSpreadsheet,
+  KeyRound,
   RotateCcw,
-  Users,
   Search,
+  ShieldCheck,
 } from 'lucide-react';
 import {
+  AuthorizedFirebaseUser,
   DesignerCategory,
   DesignerRecord,
+  LoginEventRecord,
   RecordStatus,
   User,
+  UserRole,
 } from '../types/venture';
-import { formatDateTime, formatINR, formatINRLakhs } from '../utils/format';
+import { FIREBASE_CONSOLE_URLS } from '../firebase';
+import {
+  exportAuthorizedUsersToCSV,
+  formatDateTime,
+  formatINR,
+  formatINRLakhs,
+} from '../utils/format';
 import { VALIDATION_TARGET } from '../utils/storage';
 
 interface AdminDashboardProps {
+  currentUser: User;
+  isFirebaseConnected: boolean;
   users: User[];
+  authorizedUsers: AuthorizedFirebaseUser[];
+  loginEvents: LoginEventRecord[];
   records: DesignerRecord[];
   stallFee: number;
   isLoading: boolean;
+  onConnectGoogleFirebase: () => Promise<string | null>;
+  onUpdateUserRole: (uid: string, email: string, nextRole: UserRole) => Promise<void>;
   onUpdateStatus: (recordId: string, nextStatus: RecordStatus) => Promise<void>;
   onUpdateStallFee: (fee: number) => Promise<void>;
   onExportAllCSV: () => Promise<void>;
@@ -57,10 +74,16 @@ const STATUSES: ('All' | RecordStatus)[] = [
 ];
 
 export const AdminDashboard: React.FC<AdminDashboardProps> = ({
+  currentUser,
+  isFirebaseConnected,
   users,
+  authorizedUsers,
+  loginEvents,
   records,
   stallFee,
   isLoading,
+  onConnectGoogleFirebase,
+  onUpdateUserRole,
   onUpdateStatus,
   onUpdateStallFee,
   onExportAllCSV,
@@ -71,6 +94,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [statusFilter, setStatusFilter] = useState<'All' | RecordStatus>('All');
   const [searchQuery, setSearchQuery] = useState('');
   const [feeDraft, setFeeDraft] = useState(String(stallFee));
+  const [userTab, setUserTab] = useState<'authorized' | 'logins' | 'local'>('authorized');
+  const [firebaseError, setFirebaseError] = useState<string | null>(null);
 
   const committedRecords = useMemo(
     () => records.filter((r) => r.status === 'Committed' || r.status === 'Paid'),
@@ -504,42 +529,269 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         </div>
       </section>
 
-      {/* Registered Users Panel */}
-      <section className="p-6 sm:p-7 rounded-2xl bg-white border border-[#E2D9CE] space-y-4">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Users className="w-4 h-4 text-[#4A102A]" />
-            <h2 className="text-lg font-serif text-[#1F171A]">
-              Registered Users ({users.length})
-            </h2>
+      {/* Firebase Console & Authorized Users Directory */}
+      <section className="p-6 sm:p-7 rounded-2xl bg-white border border-[#E2D9CE] space-y-5">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-[#E2D9CE] pb-4">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 text-[#4A102A]" />
+              <h2 className="text-lg font-serif text-[#1F171A]">
+                Firebase Console &amp; Authorized Login Data
+              </h2>
+            </div>
+            <p className="text-xs text-[#6B5D62]">
+              Project <span className="font-mono text-[#1F171A]">{FIREBASE_CONSOLE_URLS.projectId}</span> ·{' '}
+              Live authorized Google Auth users &amp; sign-in audit trail stored in Cloud Firestore
+            </p>
           </div>
-          <span className="text-xs text-[#6B5D62]">Stored locally in browser session store</span>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <a
+              href={FIREBASE_CONSOLE_URLS.authUsers}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#D8CEC0] bg-[#FAF7F2] hover:bg-[#F3EDE3] text-xs font-medium text-[#4A102A] transition-colors whitespace-nowrap"
+            >
+              <span>Firebase Auth Console</span>
+              <ExternalLink className="w-3.5 h-3.5" />
+            </a>
+            <a
+              href={FIREBASE_CONSOLE_URLS.firestoreData}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#D8CEC0] bg-[#FAF7F2] hover:bg-[#F3EDE3] text-xs font-medium text-[#4A102A] transition-colors whitespace-nowrap"
+            >
+              <span>Firestore Database Console</span>
+              <ExternalLink className="w-3.5 h-3.5" />
+            </a>
+            {authorizedUsers.length > 0 && (
+              <button
+                type="button"
+                onClick={() => exportAuthorizedUsersToCSV(authorizedUsers)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#4A102A] hover:bg-[#380A1F] text-white text-xs font-medium transition-colors whitespace-nowrap"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                <span>Export Users CSV</span>
+              </button>
+            )}
+          </div>
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="border-b border-[#E2D9CE] text-[11px] uppercase tracking-wider text-[#6B5D62]">
-                <th className="py-2.5 pr-4 font-semibold">Full Name</th>
-                <th className="py-2.5 pr-4 font-semibold">Email</th>
-                <th className="py-2.5 pr-4 font-semibold">Role</th>
-                <th className="py-2.5 font-semibold text-right">Registered</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#EFE8DC] text-sm">
-              {users.map((u) => (
-                <tr key={u.id}>
-                  <td className="py-2.5 pr-4 font-medium text-[#1F171A]">{u.name}</td>
-                  <td className="py-2.5 pr-4 font-mono text-xs text-[#6B5D62]">{u.email}</td>
-                  <td className="py-2.5 pr-4 text-xs font-medium text-[#4A102A]">{u.role}</td>
-                  <td className="py-2.5 text-right font-mono text-xs text-[#6B5D62]">
-                    {formatDateTime(u.createdAt)}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        {!isFirebaseConnected && (
+          <div className="p-4 rounded-xl bg-[#FFFBEB] border border-[#D97706]/35 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <p className="text-sm font-semibold text-[#92400E]">
+                Connect Google Firebase Session to View Live Cloud User Data
+              </p>
+              <p className="text-xs text-[#92400E]/90">
+                You are currently signed in with local demo mode ({currentUser.email}). Authorize via Google Sign-In with your admin email to query live Firebase Auth &amp; Firestore login records.
+              </p>
+              {firebaseError && (
+                <p className="text-xs text-[#991B1B] font-medium pt-1">{firebaseError}</p>
+              )}
+            </div>
+            <button
+              type="button"
+              disabled={isLoading}
+              onClick={async () => {
+                setFirebaseError(null);
+                const err = await onConnectGoogleFirebase();
+                if (err) setFirebaseError(err);
+              }}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-[#4A102A] hover:bg-[#380A1F] text-white text-xs font-medium whitespace-nowrap shrink-0"
+            >
+              <KeyRound className="w-3.5 h-3.5" />
+              <span>Authorize with Google</span>
+            </button>
+          </div>
+        )}
+
+        {/* Directory Sub-Tabs */}
+        <div className="inline-flex p-1 bg-[#EFE8DC] rounded-lg border border-[#E2D9CE]">
+          <button
+            type="button"
+            onClick={() => setUserTab('authorized')}
+            className={`px-3.5 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+              userTab === 'authorized'
+                ? 'bg-[#4A102A] text-white'
+                : 'text-[#6B5D62] hover:text-[#1F171A]'
+            }`}
+          >
+            Authorized Users ({authorizedUsers.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setUserTab('logins')}
+            className={`px-3.5 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+              userTab === 'logins'
+                ? 'bg-[#4A102A] text-white'
+                : 'text-[#6B5D62] hover:text-[#1F171A]'
+            }`}
+          >
+            Login Audit Events ({loginEvents.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setUserTab('local')}
+            className={`px-3.5 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+              userTab === 'local'
+                ? 'bg-[#4A102A] text-white'
+                : 'text-[#6B5D62] hover:text-[#1F171A]'
+            }`}
+          >
+            Demo Accounts ({users.length})
+          </button>
         </div>
+
+        {userTab === 'authorized' && (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-[#E2D9CE] text-[11px] uppercase tracking-wider text-[#6B5D62]">
+                  <th className="py-2.5 pr-4 font-semibold">Full Name</th>
+                  <th className="py-2.5 pr-4 font-semibold">Email</th>
+                  <th className="py-2.5 pr-4 font-semibold">Verification</th>
+                  <th className="py-2.5 pr-4 font-semibold">Role</th>
+                  <th className="py-2.5 pr-4 font-semibold text-right">Logins</th>
+                  <th className="py-2.5 pr-4 font-semibold">Firebase UID</th>
+                  <th className="py-2.5 font-semibold text-right">Last Login</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#EFE8DC] text-sm">
+                {authorizedUsers.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="py-8 text-center text-sm text-[#6B5D62]">
+                      {isFirebaseConnected
+                        ? 'No authorized Firebase users recorded yet.'
+                        : 'Authorize your Google Admin session above to load live Firebase users.'}
+                    </td>
+                  </tr>
+                ) : (
+                  authorizedUsers.map((u) => (
+                    <tr key={u.uid} className="hover:bg-[#FAF7F2]/70 transition-colors">
+                      <td className="py-2.5 pr-4 font-medium text-[#1F171A] whitespace-nowrap">
+                        {u.name}
+                      </td>
+                      <td className="py-2.5 pr-4 font-mono text-xs text-[#1F171A] whitespace-nowrap">
+                        {u.email}
+                      </td>
+                      <td className="py-2.5 pr-4 text-xs whitespace-nowrap">
+                        {u.emailVerified ? (
+                          <span className="text-[#166534] font-medium">Verified</span>
+                        ) : (
+                          <span className="text-[#92400E]">Unverified</span>
+                        )}
+                      </td>
+                      <td className="py-2.5 pr-4">
+                        <select
+                          aria-label={`Change role for ${u.email}`}
+                          value={u.role}
+                          disabled={
+                            isLoading || u.email.toLowerCase() === 'nishita.0251mba514@dgu.ac.in'
+                          }
+                          onChange={(e) =>
+                            onUpdateUserRole(u.uid, u.email, e.target.value as UserRole)
+                          }
+                          className="px-2 py-1 rounded border border-[#D8CEC0] bg-white text-xs font-medium text-[#4A102A] disabled:opacity-60"
+                        >
+                          <option value="Designer">Designer</option>
+                          <option value="Admin">Admin</option>
+                        </select>
+                      </td>
+                      <td className="py-2.5 pr-4 text-right font-mono text-xs tabular-nums text-[#1F171A]">
+                        {u.loginCount}
+                      </td>
+                      <td className="py-2.5 pr-4 font-mono text-[11px] text-[#6B5D62] whitespace-nowrap">
+                        {u.uid}
+                      </td>
+                      <td className="py-2.5 text-right font-mono text-xs text-[#6B5D62] whitespace-nowrap">
+                        {formatDateTime(u.lastLoginAt)}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {userTab === 'logins' && (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-[#E2D9CE] text-[11px] uppercase tracking-wider text-[#6B5D62]">
+                  <th className="py-2.5 pr-4 font-semibold">Timestamp</th>
+                  <th className="py-2.5 pr-4 font-semibold">Name</th>
+                  <th className="py-2.5 pr-4 font-semibold">Email</th>
+                  <th className="py-2.5 pr-4 font-semibold">Provider</th>
+                  <th className="py-2.5 pr-4 font-semibold">Role</th>
+                  <th className="py-2.5 font-semibold text-right">Firebase UID</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#EFE8DC] text-sm">
+                {loginEvents.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="py-8 text-center text-sm text-[#6B5D62]">
+                      {isFirebaseConnected
+                        ? 'No Google sign-in audit events recorded yet.'
+                        : 'Authorize your Google Admin session above to inspect live login events.'}
+                    </td>
+                  </tr>
+                ) : (
+                  loginEvents.map((ev) => (
+                    <tr key={ev.id} className="hover:bg-[#FAF7F2]/70 transition-colors">
+                      <td className="py-2.5 pr-4 font-mono text-xs text-[#6B5D62] whitespace-nowrap">
+                        {formatDateTime(ev.loggedInAt)}
+                      </td>
+                      <td className="py-2.5 pr-4 font-medium text-[#1F171A] whitespace-nowrap">
+                        {ev.name}
+                      </td>
+                      <td className="py-2.5 pr-4 font-mono text-xs text-[#1F171A] whitespace-nowrap">
+                        {ev.email}
+                      </td>
+                      <td className="py-2.5 pr-4 font-mono text-xs text-[#6B5D62] whitespace-nowrap">
+                        {ev.providerId}
+                      </td>
+                      <td className="py-2.5 pr-4 text-xs font-medium text-[#4A102A] whitespace-nowrap">
+                        {ev.role}
+                      </td>
+                      <td className="py-2.5 text-right font-mono text-[11px] text-[#6B5D62] whitespace-nowrap">
+                        {ev.uid}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {userTab === 'local' && (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-[#E2D9CE] text-[11px] uppercase tracking-wider text-[#6B5D62]">
+                  <th className="py-2.5 pr-4 font-semibold">Full Name</th>
+                  <th className="py-2.5 pr-4 font-semibold">Email</th>
+                  <th className="py-2.5 pr-4 font-semibold">Role</th>
+                  <th className="py-2.5 font-semibold text-right">Registered</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#EFE8DC] text-sm">
+                {users.map((u) => (
+                  <tr key={u.id}>
+                    <td className="py-2.5 pr-4 font-medium text-[#1F171A]">{u.name}</td>
+                    <td className="py-2.5 pr-4 font-mono text-xs text-[#6B5D62]">{u.email}</td>
+                    <td className="py-2.5 pr-4 text-xs font-medium text-[#4A102A]">{u.role}</td>
+                    <td className="py-2.5 text-right font-mono text-xs text-[#6B5D62]">
+                      {formatDateTime(u.createdAt)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
     </div>
   );

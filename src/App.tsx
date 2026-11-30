@@ -1,9 +1,33 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, CheckCircle2 } from 'lucide-react';
 import {
+  User as FirebaseUser,
+  onAuthStateChanged,
+  signInWithPopup,
+  signOut,
+} from 'firebase/auth';
+import { doc, getDoc } from 'firebase/firestore';
+import { auth, db, googleProvider, handleFirestoreError, OperationType } from './firebase';
+import {
+  appendActivityToFirestore,
+  BOOTSTRAPPED_ADMIN_EMAIL,
+  recordAuthorizedGoogleLogin,
+  saveAssessmentToFirestore,
+  saveStallFeeToFirestore,
+  subscribeActivityLogs,
+  subscribeAssessments,
+  subscribeAuthorizedUsers,
+  subscribeLoginEvents,
+  subscribeStallFee,
+  updateAssessmentStatusInFirestore,
+  updateUserRoleInFirestore,
+} from './services/firestoreSync';
+import {
   ActivityLogEntry,
+  AuthorizedFirebaseUser,
   DesignerInput,
   DesignerRecord,
+  LoginEventRecord,
   RecordStatus,
   User,
   UserRole,
@@ -50,10 +74,17 @@ const STUDIO_STEPS: { step: StudioStep; label: string }[] = [
 
 export default function App() {
   const [initialized, setInitialized] = useState(false);
+  const [authReady, setAuthReady] = useState(false);
+  const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
+
   const [users, setUsers] = useState<User[]>([]);
   const [currentUser, setCurrentUser] = useState<User | null>(null);
-  const [records, setRecords] = useState<DesignerRecord[]>([]);
-  const [activityLog, setActivityLog] = useState<ActivityLogEntry[]>([]);
+  const [localRecords, setLocalRecords] = useState<DesignerRecord[]>([]);
+  const [firestoreRecords, setFirestoreRecords] = useState<DesignerRecord[]>([]);
+  const [localActivity, setLocalActivity] = useState<ActivityLogEntry[]>([]);
+  const [firestoreActivity, setFirestoreActivity] = useState<ActivityLogEntry[]>([]);
+  const [authorizedUsers, setAuthorizedUsers] = useState<AuthorizedFirebaseUser[]>([]);
+  const [loginEvents, setLoginEvents] = useState<LoginEventRecord[]>([]);
   const [stallFee, setStallFee] = useState<number>(85000);
 
   const [activeView, setActiveView] = useState<AppView>('studio');
@@ -63,6 +94,14 @@ export default function App() {
 
   const [isLoading, setIsLoading] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const explicitPopupLoginRef = useRef(false);
+
+  const showToast = (msg: string) => {
+    setToastMessage(msg);
+    window.setTimeout(() => {
+      setToastMessage((prev) => (prev === msg ? null : prev));
+    }, 4500);
+  };
 
   useEffect(() => {
     initializeStorage();
@@ -73,16 +112,16 @@ export default function App() {
     const session = getSession();
 
     setUsers(loadedUsers);
-    setRecords(loadedRecords);
-    setActivityLog(loadedActivity);
+    setLocalRecords(loadedRecords);
+    setLocalActivity(loadedActivity);
     setStallFee(loadedFee);
 
-    if (session) {
+    if (session && session.authMode !== 'firebase') {
       const matched = loadedUsers.find(
         (u) => u.id === session.userId || u.email.toLowerCase() === session.email.toLowerCase()
       );
       if (matched) {
-        setCurrentUser(matched);
+        setCurrentUser({ ...matched, authMode: 'local' });
         const savedInput = getSavedInput(matched.email);
         if (savedInput) setDesignerInput(savedInput);
         if (matched.role === 'Admin') {
@@ -95,18 +134,155 @@ export default function App() {
     setInitialized(true);
   }, []);
 
-  const showToast = (msg: string) => {
-    setToastMessage(msg);
-    window.setTimeout(() => {
-      setToastMessage((prev) => (prev === msg ? null : prev));
-    }, 4000);
-  };
+  // Firebase Auth State Observer
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
+      setFirebaseUser(fbUser);
+      if (fbUser) {
+        if (explicitPopupLoginRef.current) {
+          explicitPopupLoginRef.current = false;
+          setAuthReady(true);
+          return;
+        }
+        try {
+          const userRef = doc(db, 'users', fbUser.uid);
+          let snap;
+          try {
+            snap = await getDoc(userRef);
+          } catch (err) {
+            handleFirestoreError(err, OperationType.GET, `users/${fbUser.uid}`);
+          }
 
-  const runAsync = async <T,>(fn: () => T | Promise<T>, delayMs = 260): Promise<T> => {
+          let appUser: User;
+          if (snap && snap.exists()) {
+            const data = snap.data();
+            const email = String(data.email ?? fbUser.email ?? '');
+            const isBootstrapped =
+              fbUser.emailVerified && email.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL;
+            appUser = {
+              id: fbUser.uid,
+              name: String(data.name ?? fbUser.displayName ?? 'Studio User'),
+              email,
+              password: '',
+              role: isBootstrapped ? 'Admin' : data.role === 'Admin' ? 'Admin' : 'Designer',
+              createdAt: new Date().toISOString(),
+              authMode: 'firebase',
+              emailVerified: Boolean(fbUser.emailVerified),
+              photoURL: fbUser.photoURL ?? undefined,
+            };
+          } else {
+            appUser = await recordAuthorizedGoogleLogin(fbUser);
+          }
+
+          saveSession({
+            userId: appUser.id,
+            email: appUser.email,
+            loggedInAt: new Date().toISOString(),
+            authMode: 'firebase',
+          });
+          setCurrentUser(appUser);
+          const savedInput = getSavedInput(appUser.email);
+          if (savedInput) setDesignerInput(savedInput);
+          if (appUser.role === 'Admin') {
+            setActiveView((prev) => (prev === 'studio' ? 'admin' : prev));
+          }
+        } catch (err) {
+          console.error('Failed to hydrate Firebase user session:', err);
+        }
+      }
+      setAuthReady(true);
+    });
+
+    return () => unsubscribe();
+  }, []);
+
+  // Firestore Real-Time Listeners (Active ONLY when Firebase Auth is ready & authenticated)
+  useEffect(() => {
+    if (!authReady || !firebaseUser || !currentUser || currentUser.authMode !== 'firebase') {
+      setAuthorizedUsers([]);
+      setLoginEvents([]);
+      setFirestoreRecords([]);
+      setFirestoreActivity([]);
+      return;
+    }
+
+    const isAdmin = currentUser.role === 'Admin';
+    const unsubUsers = subscribeAuthorizedUsers(firebaseUser.uid, isAdmin, setAuthorizedUsers);
+    const unsubLogins = subscribeLoginEvents(firebaseUser.uid, isAdmin, setLoginEvents);
+    const unsubAssessments = subscribeAssessments(firebaseUser.uid, isAdmin, setFirestoreRecords);
+    const unsubLogs = subscribeActivityLogs(firebaseUser.uid, isAdmin, setFirestoreActivity);
+    const unsubFee = subscribeStallFee((cloudFee) => {
+      setStallFee(cloudFee);
+      saveStallFee(cloudFee);
+    });
+
+    return () => {
+      unsubUsers();
+      unsubLogins();
+      unsubAssessments();
+      unsubLogs();
+      unsubFee();
+    };
+  }, [authReady, firebaseUser, currentUser]);
+
+  const records = useMemo(() => {
+    const map = new Map<string, DesignerRecord>();
+    localRecords.forEach((r) => map.set(r.id, r));
+    firestoreRecords.forEach((r) => map.set(r.id, r));
+    return Array.from(map.values()).sort((a, b) =>
+      b.updatedAt.localeCompare(a.updatedAt)
+    );
+  }, [localRecords, firestoreRecords]);
+
+  const activityLog = useMemo(() => {
+    const map = new Map<string, ActivityLogEntry>();
+    localActivity.forEach((a) => map.set(a.id, a));
+    firestoreActivity.forEach((a) => map.set(a.id, a));
+    return Array.from(map.values()).sort((a, b) =>
+      b.timestamp.localeCompare(a.timestamp)
+    );
+  }, [localActivity, firestoreActivity]);
+
+  const runAsync = async <T,>(fn: () => T | Promise<T>, delayMs = 220): Promise<T> => {
     setIsLoading(true);
     try {
       await new Promise((resolve) => window.setTimeout(resolve, delayMs));
       return await fn();
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleGoogleSignIn = async (): Promise<string | null> => {
+    setIsLoading(true);
+    explicitPopupLoginRef.current = true;
+    try {
+      const cred = await signInWithPopup(auth, googleProvider);
+      const appUser = await recordAuthorizedGoogleLogin(cred.user);
+      saveSession({
+        userId: appUser.id,
+        email: appUser.email,
+        loggedInAt: new Date().toISOString(),
+        authMode: 'firebase',
+      });
+      setCurrentUser(appUser);
+      const saved = getSavedInput(appUser.email);
+      setDesignerInput(saved ?? DEFAULT_DESIGNER_INPUT);
+      setActiveRecordId(null);
+      setStudioStep(1);
+      setActiveView(appUser.role === 'Admin' ? 'admin' : 'studio');
+      showToast(`Authorized via Google Firebase Auth: ${appUser.email}`);
+      return null;
+    } catch (error) {
+      explicitPopupLoginRef.current = false;
+      const msg = error instanceof Error ? error.message : String(error);
+      if (msg.includes('popup-closed-by-user')) {
+        return 'Google sign-in popup was closed before completing.';
+      }
+      if (msg.includes('popup-blocked')) {
+        return 'Browser blocked the Google sign-in popup. Please allow popups for this site.';
+      }
+      return msg || 'Failed to sign in with Google Firebase Auth.';
     } finally {
       setIsLoading(false);
     }
@@ -119,17 +295,18 @@ export default function App() {
         (u) => u.email.toLowerCase() === email.trim().toLowerCase()
       );
       if (!found || found.password !== password) {
-        return 'Invalid email or password. Please verify your credentials or use Demo access.';
+        return 'Invalid email or password. Please verify your credentials or use Google Sign-In.';
       }
       saveSession({
         userId: found.id,
         email: found.email,
         loggedInAt: new Date().toISOString(),
+        authMode: 'local',
       });
       const nextLog = appendActivity(found.email, 'login', `signed in (${found.role})`);
       setUsers(latestUsers);
-      setCurrentUser(found);
-      setActivityLog(nextLog);
+      setCurrentUser({ ...found, authMode: 'local' });
+      setLocalActivity(nextLog);
 
       const saved = getSavedInput(found.email);
       setDesignerInput(saved ?? DEFAULT_DESIGNER_INPUT);
@@ -162,6 +339,7 @@ export default function App() {
         password,
         role,
         createdAt: new Date().toISOString(),
+        authMode: 'local',
       };
       const updatedUsers = [...latestUsers, newUser];
       saveUsers(updatedUsers);
@@ -169,11 +347,12 @@ export default function App() {
         userId: newUser.id,
         email: newUser.email,
         loggedInAt: new Date().toISOString(),
+        authMode: 'local',
       });
       const nextLog = appendActivity(newUser.email, 'signup', `created a ${role} account`);
       setUsers(updatedUsers);
       setCurrentUser(newUser);
-      setActivityLog(nextLog);
+      setLocalActivity(nextLog);
       setDesignerInput(DEFAULT_DESIGNER_INPUT);
       setActiveRecordId(null);
       setStudioStep(1);
@@ -185,14 +364,27 @@ export default function App() {
 
   const handleLogout = async () => {
     if (!currentUser) return;
-    await runAsync(() => {
-      const nextLog = appendActivity(currentUser.email, 'logout', 'logged out of Studio');
+    setIsLoading(true);
+    try {
+      if (firebaseUser && currentUser.authMode === 'firebase') {
+        await appendActivityToFirestore(
+          firebaseUser.uid,
+          currentUser.email,
+          'logout',
+          'logged out of Studio'
+        );
+        await signOut(auth);
+      } else {
+        const nextLog = appendActivity(currentUser.email, 'logout', 'logged out of Studio');
+        setLocalActivity(nextLog);
+      }
       saveSession(null);
-      setActivityLog(nextLog);
       setCurrentUser(null);
       setActiveRecordId(null);
       setStudioStep(1);
-    }, 180);
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   const handleInputChange = (next: DesignerInput) => {
@@ -204,32 +396,44 @@ export default function App() {
 
   const handleUpdateStallFee = async (nextFee: number) => {
     if (!currentUser || currentUser.role !== 'Admin') return;
-    await runAsync(() => {
+    await runAsync(async () => {
       saveStallFee(nextFee);
       setStallFee(nextFee);
-      const recalculated = records.map((rec) => ({
+      const recalculated = localRecords.map((rec) => ({
         ...rec,
         metrics: calculateAssessment(rec.input, nextFee),
       }));
       saveRecords(recalculated);
-      setRecords(recalculated);
-      const nextLog = appendActivity(
-        currentUser.email,
-        'fee_update',
-        `updated turnkey stall fee to ${formatINR(nextFee)}`
-      );
-      setActivityLog(nextLog);
+      setLocalRecords(recalculated);
+
+      if (firebaseUser && currentUser.authMode === 'firebase') {
+        await saveStallFeeToFirestore(nextFee, currentUser.email);
+        await appendActivityToFirestore(
+          firebaseUser.uid,
+          currentUser.email,
+          'fee_update',
+          `updated turnkey stall fee to ${formatINR(nextFee)}`
+        );
+      } else {
+        const nextLog = appendActivity(
+          currentUser.email,
+          'fee_update',
+          `updated turnkey stall fee to ${formatINR(nextFee)}`
+        );
+        setLocalActivity(nextLog);
+      }
       showToast(`Stall fee updated to ${formatINR(nextFee)}`);
     });
   };
 
   const handleRunAssessment = async () => {
     if (!currentUser) return;
-    await runAsync(() => {
+    await runAsync(async () => {
       const metrics = calculateAssessment(designerInput, stallFee);
       const now = new Date().toISOString();
       const newRecord: DesignerRecord = {
-        id: `rec-${Date.now()}`,
+        id: `rec_${Date.now()}`,
+        ownerUid: firebaseUser?.uid,
         designerName: currentUser.name,
         email: currentUser.email,
         input: { ...designerInput, brandName: designerInput.brandName.trim() },
@@ -238,17 +442,28 @@ export default function App() {
         createdAt: now,
         updatedAt: now,
       };
-      const nextRecords = [newRecord, ...records];
-      saveRecords(nextRecords);
-      setRecords(nextRecords);
-      setActiveRecordId(newRecord.id);
 
-      const nextLog = appendActivity(
-        currentUser.email,
-        'assessment',
-        `ran an assessment for "${newRecord.input.brandName}" (Score ${metrics.readinessScore}/100)`
-      );
-      setActivityLog(nextLog);
+      if (firebaseUser && currentUser.authMode === 'firebase') {
+        await saveAssessmentToFirestore(newRecord, firebaseUser.uid);
+        await appendActivityToFirestore(
+          firebaseUser.uid,
+          currentUser.email,
+          'assessment',
+          `ran an assessment for "${newRecord.input.brandName}" (Score ${metrics.readinessScore}/100)`
+        );
+      } else {
+        const nextRecords = [newRecord, ...localRecords];
+        saveRecords(nextRecords);
+        setLocalRecords(nextRecords);
+        const nextLog = appendActivity(
+          currentUser.email,
+          'assessment',
+          `ran an assessment for "${newRecord.input.brandName}" (Score ${metrics.readinessScore}/100)`
+        );
+        setLocalActivity(nextLog);
+      }
+
+      setActiveRecordId(newRecord.id);
       setStudioStep(3);
       showToast(`Assessment saved for ${currentUser.email}`);
     });
@@ -256,38 +471,79 @@ export default function App() {
 
   const handleUpdateRecordStatus = async (recordId: string, nextStatus: RecordStatus) => {
     if (!currentUser) return;
-    await runAsync(() => {
+    await runAsync(async () => {
       const now = new Date().toISOString();
-      let targetBrand = '';
-      const nextRecords = records.map((rec) => {
-        if (rec.id === recordId) {
-          targetBrand = rec.input.brandName;
-          return { ...rec, status: nextStatus, updatedAt: now };
+      const targetRec = records.find((r) => r.id === recordId);
+      const targetBrand = targetRec?.input.brandName ?? recordId;
+      const existsInFirestore = firestoreRecords.some((r) => r.id === recordId);
+
+      if (firebaseUser && currentUser.authMode === 'firebase' && existsInFirestore) {
+        await updateAssessmentStatusInFirestore(recordId, nextStatus);
+        await appendActivityToFirestore(
+          firebaseUser.uid,
+          currentUser.email,
+          'status_change',
+          `changed status for "${targetBrand}" to ${nextStatus}`
+        );
+      } else {
+        const nextRecords = localRecords.map((rec) =>
+          rec.id === recordId ? { ...rec, status: nextStatus, updatedAt: now } : rec
+        );
+        saveRecords(nextRecords);
+        setLocalRecords(nextRecords);
+        if (firebaseUser && currentUser.authMode === 'firebase') {
+          await appendActivityToFirestore(
+            firebaseUser.uid,
+            currentUser.email,
+            'status_change',
+            `changed status for "${targetBrand}" to ${nextStatus}`
+          );
+        } else {
+          const nextLog = appendActivity(
+            currentUser.email,
+            'status_change',
+            `changed status for "${targetBrand}" to ${nextStatus}`
+          );
+          setLocalActivity(nextLog);
         }
-        return rec;
-      });
-      saveRecords(nextRecords);
-      setRecords(nextRecords);
-      const nextLog = appendActivity(
+      }
+      showToast(`Confirmation recorded for ${currentUser.email} (${nextStatus})`);
+    });
+  };
+
+  const handleUpdateUserRole = async (uid: string, email: string, nextRole: UserRole) => {
+    if (!currentUser || currentUser.role !== 'Admin' || !firebaseUser) return;
+    await runAsync(async () => {
+      await updateUserRoleInFirestore(uid, email, nextRole);
+      await appendActivityToFirestore(
+        firebaseUser.uid,
         currentUser.email,
         'status_change',
-        `changed status for "${targetBrand}" to ${nextStatus}`
+        `updated Firebase role for ${email} to ${nextRole}`
       );
-      setActivityLog(nextLog);
-      showToast(`Confirmation recorded for ${currentUser.email} (${nextStatus})`);
+      showToast(`Updated ${email} role to ${nextRole}`);
     });
   };
 
   const handleDownloadPDF = async (record: DesignerRecord) => {
     if (!currentUser) return;
-    await runAsync(() => {
+    await runAsync(async () => {
       downloadDesignerPDF(record);
-      const nextLog = appendActivity(
-        currentUser.email,
-        'export',
-        `downloaded PDF report for "${record.input.brandName}"`
-      );
-      setActivityLog(nextLog);
+      if (firebaseUser && currentUser.authMode === 'firebase') {
+        await appendActivityToFirestore(
+          firebaseUser.uid,
+          currentUser.email,
+          'export',
+          `downloaded PDF report for "${record.input.brandName}"`
+        );
+      } else {
+        const nextLog = appendActivity(
+          currentUser.email,
+          'export',
+          `downloaded PDF report for "${record.input.brandName}"`
+        );
+        setLocalActivity(nextLog);
+      }
       showToast(`PDF dossier downloaded for ${record.input.brandName}`);
     });
   };
@@ -300,18 +556,27 @@ export default function App() {
 
   const handleExportCSV = async (allRecords = false) => {
     if (!currentUser) return;
-    await runAsync(() => {
+    await runAsync(async () => {
       const dataset = allRecords && currentUser.role === 'Admin' ? records : userScopedRecords;
       const filename = allRecords
         ? 'vibe_and_vogue_all_designers_validation.csv'
         : 'vibe_and_vogue_my_assessments.csv';
       exportRecordsToCSV(dataset, filename);
-      const nextLog = appendActivity(
-        currentUser.email,
-        'export',
-        `exported ${dataset.length} assessment records to CSV`
-      );
-      setActivityLog(nextLog);
+      if (firebaseUser && currentUser.authMode === 'firebase') {
+        await appendActivityToFirestore(
+          firebaseUser.uid,
+          currentUser.email,
+          'export',
+          `exported ${dataset.length} assessment records to CSV`
+        );
+      } else {
+        const nextLog = appendActivity(
+          currentUser.email,
+          'export',
+          `exported ${dataset.length} assessment records to CSV`
+        );
+        setLocalActivity(nextLog);
+      }
       showToast(`Exported ${dataset.length} records to CSV`);
     });
   };
@@ -320,8 +585,8 @@ export default function App() {
     if (!currentUser || currentUser.role !== 'Admin') return;
     await runAsync(() => {
       const result = resetDemoRecords(currentUser.email);
-      setRecords(result.records);
-      setActivityLog(result.activity);
+      setLocalRecords(result.records);
+      setLocalActivity(result.activity);
       setStallFee(85000);
       setActiveRecordId(null);
       showToast('Restored 8 sample designer records & ₹85,000 stall fee');
@@ -345,7 +610,7 @@ export default function App() {
     return calculateAssessment(designerInput, stallFee);
   }, [activeRecord, designerInput, stallFee]);
 
-  if (!initialized) {
+  if (!initialized || !authReady) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[#FAF7F2] text-[#4A102A]">
         <Loader2 className="w-6 h-6 animate-spin" />
@@ -355,7 +620,12 @@ export default function App() {
 
   if (!currentUser) {
     return (
-      <AuthScreen onLogin={handleLogin} onSignUp={handleSignUp} isLoading={isLoading} />
+      <AuthScreen
+        onGoogleSignIn={handleGoogleSignIn}
+        onLogin={handleLogin}
+        onSignUp={handleSignUp}
+        isLoading={isLoading}
+      />
     );
   }
 
@@ -378,7 +648,7 @@ export default function App() {
           {isLoading ? (
             <div className="px-4 py-2.5 rounded-xl bg-[#4A102A] text-[#FAF7F2] shadow-lg flex items-center gap-2.5 text-xs font-medium">
               <Loader2 className="w-4 h-4 animate-spin text-[#E8D9B8]" />
-              <span>Updating studio workspace...</span>
+              <span>Syncing studio workspace...</span>
             </div>
           ) : (
             toastMessage && (
@@ -492,10 +762,16 @@ export default function App() {
 
         {effectiveView === 'admin' && currentUser.role === 'Admin' && (
           <AdminDashboard
+            currentUser={currentUser}
+            isFirebaseConnected={Boolean(firebaseUser && currentUser.authMode === 'firebase')}
             users={users}
+            authorizedUsers={authorizedUsers}
+            loginEvents={loginEvents}
             records={records}
             stallFee={stallFee}
             isLoading={isLoading}
+            onConnectGoogleFirebase={handleGoogleSignIn}
+            onUpdateUserRole={handleUpdateUserRole}
             onUpdateStatus={handleUpdateRecordStatus}
             onUpdateStallFee={handleUpdateStallFee}
             onExportAllCSV={() => handleExportCSV(true)}

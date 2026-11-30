@@ -1,5 +1,7 @@
 export type UserRole = 'Designer' | 'Admin';
 
+export type AuthProviderMode = 'firebase' | 'local';
+
 export interface User {
   id: string;
   name: string;
@@ -7,12 +9,39 @@ export interface User {
   password: string;
   role: UserRole;
   createdAt: string;
+  authMode?: AuthProviderMode;
+  emailVerified?: boolean;
+  photoURL?: string;
+}
+
+export interface AuthorizedFirebaseUser {
+  uid: string;
+  name: string;
+  email: string;
+  emailVerified: boolean;
+  photoURL?: string;
+  role: UserRole;
+  loginCount: number;
+  createdAt: string;
+  lastLoginAt: string;
+}
+
+export interface LoginEventRecord {
+  id: string;
+  uid: string;
+  name: string;
+  email: string;
+  emailVerified: boolean;
+  providerId: string;
+  role: UserRole;
+  loggedInAt: string;
 }
 
 export interface SessionState {
   userId: string;
   email: string;
   loggedInAt: string;
+  authMode?: AuthProviderMode;
 }
 
 export type DesignerCategory =
@@ -88,6 +117,7 @@ export interface AssessmentMetrics {
 
 export interface DesignerRecord {
   id: string;
+  ownerUid?: string;
   designerName: string;
   email: string;
   input: DesignerInput;
@@ -109,6 +139,7 @@ export type ActivityType =
 
 export interface ActivityLogEntry {
   id: string;
+  uid?: string;
   timestamp: string;
   email: string;
   type: ActivityType;

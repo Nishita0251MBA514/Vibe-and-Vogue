@@ -1,4 +1,4 @@
-import { DesignerRecord } from '../types/venture';
+import { AuthorizedFirebaseUser, DesignerRecord } from '../types/venture';
 
 export function formatINR(amount: number, showDecimals = false): string {
   if (!Number.isFinite(amount)) return '₹0';
@@ -143,3 +143,54 @@ export function exportRecordsToCSV(records: DesignerRecord[], filename: string):
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
 }
+
+export function exportAuthorizedUsersToCSV(
+  authorizedUsers: AuthorizedFirebaseUser[],
+  filename = 'vibe_and_vogue_authorized_firebase_users.csv'
+): void {
+  const headers = [
+    'Firebase UID',
+    'Full Name',
+    'Email',
+    'Email Verified',
+    'Role',
+    'Login Count',
+    'First Sign-In',
+    'Last Login',
+  ];
+
+  const escapeCell = (val: string | number | boolean) => {
+    const str = String(val ?? '');
+    if (str.includes(',') || str.includes('"') || str.includes('\n')) {
+      return `"${str.replace(/"/g, '""')}"`;
+    }
+    return str;
+  };
+
+  const rows = authorizedUsers.map((u) => [
+    u.uid,
+    u.name,
+    u.email,
+    u.emailVerified ? 'Verified' : 'Unverified',
+    u.role,
+    u.loginCount,
+    u.createdAt,
+    u.lastLoginAt,
+  ]);
+
+  const csvContent = [
+    headers.map(escapeCell).join(','),
+    ...rows.map((row) => row.map(escapeCell).join(',')),
+  ].join('\n');
+
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.setAttribute('download', filename);
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+

@@ -1,0 +1,309 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'nishita.0251mba514@dgu.ac.in';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidRole(role) {
+      return role in ['Designer', 'Admin'];
+    }
+
+    function isValidCategory(category) {
+      return category in [
+        'Bridal lehenga',
+        'Festive wear',
+        'Fine jewelry',
+        'Menswear',
+        'Accessories',
+        'Other'
+      ];
+    }
+
+    function isValidStallSize(size) {
+      return size in ['Small', 'Medium', 'Large'];
+    }
+
+    function isValidRecommendation(rec) {
+      return rec in ['Book Now', 'Consider with Adjustments', 'Not Yet'];
+    }
+
+    function isValidStatus(status) {
+      return status in ['Assessed', 'Interested', 'Committed', 'Paid'];
+    }
+
+    function isValidActivityType(t) {
+      return t in [
+        'signup',
+        'login',
+        'logout',
+        'assessment',
+        'status_change',
+        'export',
+        'fee_update',
+        'reset'
+      ];
+    }
+
+    function isValidNeedsList(needs) {
+      return needs is list
+        && needs.size() <= 4
+        && needs.hasOnly(['Live styling', 'Fit-testing zone', 'Designer networking', 'Photography']);
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+          'uid', 'name', 'email', 'emailVerified', 'role', 'loginCount', 'createdAt', 'lastLoginAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'name', 'email', 'emailVerified', 'photoURL', 'role', 'loginCount', 'createdAt', 'lastLoginAt'
+        ])
+        && isValidId(data.uid)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.emailVerified is bool
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500))
+        && isValidRole(data.role)
+        && data.loginCount is number && data.loginCount >= 1 && data.loginCount <= 1000000
+        && data.createdAt is timestamp
+        && data.lastLoginAt is timestamp;
+    }
+
+    function isValidLoginEvent(data) {
+      return data.keys().hasAll([
+          'id', 'uid', 'name', 'email', 'emailVerified', 'providerId', 'role', 'loggedInAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'uid', 'name', 'email', 'emailVerified', 'providerId', 'role', 'loggedInAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.uid)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.emailVerified is bool
+        && data.providerId is string && data.providerId.size() >= 1 && data.providerId.size() <= 64
+        && isValidRole(data.role)
+        && data.loggedInAt is timestamp;
+    }
+
+    function isValidAssessment(data) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'designerName', 'email', 'brandName', 'city', 'category',
+          'preferredMonth', 'preferredStallSize', 'needs', 'avgSellingPrice',
+          'expectedPiecesSold', 'monthlyAdSpend', 'onlineCustomersPerMonth',
+          'expectedWalkInLeads', 'expectedConversionRate', 'grossMarginPct',
+          'stallFee', 'projectedRevenue', 'grossProfit', 'netProfit', 'roiPct',
+          'breakEvenPieces', 'readinessScore', 'recommendation', 'status',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'designerName', 'email', 'brandName', 'city', 'category',
+          'preferredMonth', 'preferredStallSize', 'needs', 'avgSellingPrice',
+          'expectedPiecesSold', 'monthlyAdSpend', 'onlineCustomersPerMonth',
+          'expectedWalkInLeads', 'expectedConversionRate', 'grossMarginPct',
+          'stallFee', 'projectedRevenue', 'grossProfit', 'netProfit', 'roiPct',
+          'breakEvenPieces', 'readinessScore', 'recommendation', 'status',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && data.designerName is string && data.designerName.size() >= 1 && data.designerName.size() <= 120
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.brandName is string && data.brandName.size() >= 1 && data.brandName.size() <= 120
+        && data.city is string && data.city.size() >= 1 && data.city.size() <= 80
+        && isValidCategory(data.category)
+        && data.preferredMonth is string && data.preferredMonth.size() >= 3 && data.preferredMonth.size() <= 32
+        && isValidStallSize(data.preferredStallSize)
+        && isValidNeedsList(data.needs)
+        && data.avgSellingPrice is number && data.avgSellingPrice >= 1000 && data.avgSellingPrice <= 10000000
+        && data.expectedPiecesSold is number && data.expectedPiecesSold >= 1 && data.expectedPiecesSold <= 10000
+        && data.monthlyAdSpend is number && data.monthlyAdSpend >= 0 && data.monthlyAdSpend <= 10000000
+        && data.onlineCustomersPerMonth is number && data.onlineCustomersPerMonth >= 1 && data.onlineCustomersPerMonth <= 100000
+        && data.expectedWalkInLeads is number && data.expectedWalkInLeads >= 5 && data.expectedWalkInLeads <= 100000
+        && data.expectedConversionRate is number && data.expectedConversionRate > 0 && data.expectedConversionRate <= 100
+        && data.grossMarginPct is number && data.grossMarginPct >= 5 && data.grossMarginPct <= 95
+        && data.stallFee is number && data.stallFee >= 10000 && data.stallFee <= 500000
+        && data.projectedRevenue is number
+        && data.grossProfit is number
+        && data.netProfit is number
+        && data.roiPct is number
+        && data.breakEvenPieces is number && data.breakEvenPieces >= 0
+        && data.readinessScore is number && data.readinessScore >= 0 && data.readinessScore <= 100
+        && isValidRecommendation(data.recommendation)
+        && isValidStatus(data.status)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidActivityLog(data) {
+      return data.keys().hasAll(['id', 'uid', 'email', 'type', 'message', 'createdAt'])
+        && data.keys().hasOnly(['id', 'uid', 'email', 'type', 'message', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && isValidActivityType(data.type)
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 300
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSetting(data) {
+      return data.keys().hasAll(['stallFee', 'updatedByEmail', 'updatedAt'])
+        && data.keys().hasOnly(['stallFee', 'updatedByEmail', 'updatedAt'])
+        && data.stallFee is number && data.stallFee >= 10000 && data.stallFee <= 500000
+        && data.updatedByEmail is string && data.updatedByEmail.size() >= 3 && data.updatedByEmail.size() <= 160
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminGrant(data) {
+      return data.keys().hasAll(['uid', 'email', 'grantedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'grantedAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.grantedAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isVerifiedUser() && (request.auth.uid == userId || isAdmin());
+      allow list: if isVerifiedUser() && (isBootstrappedAdmin() || resource.data.uid == request.auth.uid);
+      allow create: if isValidId(userId)
+        && isVerifiedUser()
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().email == request.auth.token.email
+        && incoming().createdAt == request.time
+        && incoming().lastLoginAt == request.time
+        && (incoming().role == 'Designer' || isBootstrappedAdmin());
+      allow update: if isValidId(userId)
+        && isVerifiedUser()
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().email == existing().email
+        && incoming().lastLoginAt == request.time
+        && (
+          (request.auth.uid == userId
+            && incoming().role == existing().role
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'photoURL', 'emailVerified', 'loginCount', 'lastLoginAt'
+            ]))
+          ||
+          (isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'lastLoginAt']))
+        );
+      allow delete: if false;
+    }
+
+    match /loginEvents/{eventId} {
+      allow get: if isValidId(eventId) && isVerifiedUser() && (existing().uid == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() && (isBootstrappedAdmin() || resource.data.uid == request.auth.uid);
+      allow create: if isValidId(eventId)
+        && isVerifiedUser()
+        && isValidLoginEvent(incoming())
+        && incoming().id == eventId
+        && incoming().uid == request.auth.uid
+        && incoming().email == request.auth.token.email
+        && incoming().loggedInAt == request.time
+        && (incoming().role == 'Designer' || isBootstrappedAdmin());
+      allow update, delete: if false;
+    }
+
+    match /assessments/{assessmentId} {
+      allow get: if isValidId(assessmentId) && isVerifiedUser() && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() && (isBootstrappedAdmin() || resource.data.ownerUid == request.auth.uid);
+      allow create: if isValidId(assessmentId)
+        && isVerifiedUser()
+        && isValidAssessment(incoming())
+        && incoming().id == assessmentId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && ((incoming().ownerUid == request.auth.uid && incoming().email == request.auth.token.email) || isAdmin());
+      allow update: if isValidId(assessmentId)
+        && isVerifiedUser()
+        && isValidAssessment(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (existing().ownerUid == request.auth.uid
+            && existing().status != 'Paid'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+          ||
+          (isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'stallFee', 'netProfit', 'roiPct', 'updatedAt'
+            ]))
+        );
+      allow delete: if isValidId(assessmentId) && isAdmin();
+    }
+
+    match /activityLogs/{logId} {
+      allow get: if isValidId(logId) && isVerifiedUser() && (existing().uid == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() && (isBootstrappedAdmin() || resource.data.uid == request.auth.uid);
+      allow create: if isValidId(logId)
+        && isVerifiedUser()
+        && isValidActivityLog(incoming())
+        && incoming().id == logId
+        && incoming().uid == request.auth.uid
+        && incoming().email == request.auth.token.email
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId) && isVerifiedUser();
+      allow list: if false;
+      allow create, update: if isValidId(settingId)
+        && isAdmin()
+        && isValidSetting(incoming())
+        && incoming().updatedByEmail == request.auth.token.email
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && isVerifiedUser() && (request.auth.uid == userId || isAdmin());
+      allow list: if isBootstrappedAdmin();
+      allow create, update, delete: if isValidId(userId)
+        && isBootstrappedAdmin()
+        && (request.method == 'delete' || isValidAdminGrant(incoming()));
+    }
+  }
+}
